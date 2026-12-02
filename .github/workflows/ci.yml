@@ -118,8 +118,8 @@ jobs:
 
       - name: Install Playwright Chromium
         run: |
-          npm init -y >/dev/null 2>&1 || true
-          npm install --no-save @playwright/test
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci
+          npm run typecheck:e2e
           npx playwright install --with-deps chromium
 
       - name: Start full stack and run Integration + Playwright E2E

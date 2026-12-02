@@ -1,0 +1,15 @@
+{
+  "name": "agentsphere-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test:e2e": "playwright test tests/e2e/agentsphere.spec.ts --reporter=list",
+    "test:integration": "node tests/integration/backend_ai_contract.test.mjs",
+    "typecheck:e2e": "tsc -p tests/e2e/tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.2"
+  }
+}

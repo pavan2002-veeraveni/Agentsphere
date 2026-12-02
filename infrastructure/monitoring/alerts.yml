@@ -1,0 +1,20 @@
+groups:
+  - name: agentsphere-operational-alerts
+    rules:
+      - alert: AgentSphereBackendDown
+        expr: up{job="agentsphere-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AgentSphere Core Backend is unreachable"
+          description: "Core Express API failed health checks for more than 1 minute."
+
+      - alert: AgentSphereAIServiceDown
+        expr: up{job="agentsphere-ai-service"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AgentSphere Python AI Service is unreachable"
+          description: "FastAPI ingestion and model gateway failed health checks for more than 1 minute."

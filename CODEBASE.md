@@ -6,7 +6,7 @@
   - `app/login`, `app/register`, `app/forgot-password`, `app/reset-password` — Authentication flows.
   - `app/(workspace)/dashboard` — Operations KPIs, usage trend chart, provider health, recent activity.
   - `app/(workspace)/agents` — Agent creation, tool/knowledge binding, publish/deactivate.
-  - `app/(workspace)/prompts` — Prompt editor, variables, version comparison, rollback.
+  - `app/(workspace)/prompts` — Prompt editor, variables, draft version authoring, version comparison, rollback, and regression evaluation suites.
   - `app/(workspace)/workflows` — React Flow visual DAG builder, validation, publish, run.
   - `app/(workspace)/tools` — Tool registry, JSON schema, encrypted credentials, safe HTTP adapter testing.
   - `app/(workspace)/knowledge` — Document upload (PDF/DOCX/TXT/MD/CSV), re-indexing, semantic search, deletion.
@@ -31,5 +31,6 @@
   - `app/retrieval/` — Tenant-partitioned cosine similarity retriever with untrusted-context wrapping.
   - `app/providers/` — Provider gateway (`mock`, `openai`, `openai_compatible`), retries, fallback, health checks.
   - `app/evaluation/` — Keyword-based evaluation runner.
-- `infrastructure/` — Dockerfiles, Nginx config, monitoring config, bootstrap script.
-- `docs/` — Architecture, database, API, assessment, deployment, and incident report documentation.
+- `infrastructure/` — Dockerfiles, Nginx config, Prometheus monitoring (`monitoring/prometheus.yml`, `monitoring/alerts.yml`), bootstrap & backup/restore scripts.
+- `tests/` — Cross-service integration contract test (`integration/backend_ai_contract.test.mjs`), Playwright E2E spec (`e2e/agentsphere.spec.ts`), and security isolation matrix (`security/TENANT_ISOLATION_MATRIX.md`).
+- `docs/` — Architecture, database, API (Postman collection), assessment checklist, deployment runbook, and incident RCA reports.

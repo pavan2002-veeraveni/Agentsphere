@@ -624,8 +624,14 @@ async function executeWorkflowRun(
 
   let stepIdx = 0;
   let lastOutput: unknown = inputPayload;
+  let totalPromptTokens = 0;
+  let totalCompletionTokens = 0;
+  let totalTokens = 0;
+  let totalCostUsd = 0;
 
   for (const node of version.nodes) {
+    const nodeCfg = (node.config || {}) as Record<string, unknown>;
+
     if (node.nodeType === 'HUMAN_APPROVAL') {
       const approval = await prisma.approvalRequest.create({
         data: {
@@ -644,21 +650,118 @@ async function executeWorkflowRun(
         data: {
           status: 'WAITING_FOR_APPROVAL',
           currentStepIndex: stepIdx,
+          promptTokens: totalPromptTokens,
+          completionTokens: totalCompletionTokens,
+          totalTokens,
+          estimatedCostUsd: totalCostUsd,
           stateCheckpoint: { pendingApprovalId: approval.id, nodeKey: node.nodeKey } as Prisma.InputJsonValue,
         },
       });
+      await appendTrace(executionId, 'workflow.approval_requested', `Paused at Human Approval node ${node.label}`);
       return;
     }
 
-    if (node.nodeType === 'LLM') {
+    if (node.nodeType === 'KNOWLEDGE_RETRIEVAL') {
+      const sourceId = typeof nodeCfg.knowledgeSourceId === 'string' ? nodeCfg.knowledgeSourceId : undefined;
+      const queryText =
+        typeof (lastOutput as Record<string, unknown>)?.query === 'string'
+          ? String((lastOutput as Record<string, unknown>).query)
+          : JSON.stringify(lastOutput);
+      const chunks = await prisma.documentChunk.findMany({
+        where: {
+          organizationId,
+          document: {
+            organizationId,
+            deletedAt: null,
+            status: 'INDEXED',
+            ...(sourceId ? { knowledgeSourceId: sourceId } : {}),
+          },
+        },
+        include: { document: true, embedding: true },
+        take: 100,
+      });
+      const candidates = chunks
+        .filter((c) => c.embedding && Array.isArray(c.embedding.vectorData))
+        .map((c) => ({
+          chunk_id: c.id,
+          document_id: c.documentId,
+          knowledge_source_id: c.document.knowledgeSourceId,
+          filename: c.document.filename,
+          chunk_index: c.chunkIndex,
+          content: c.content,
+          vector: c.embedding!.vectorData as number[],
+          metadata: { ...(c.metadata as Record<string, unknown>), organization_id: organizationId },
+        }));
+      const ragOut = candidates.length
+        ? await getAiClient().retrieveKnowledge({
+            organization_id: organizationId,
+            query: queryText,
+            knowledge_source_ids: sourceId ? [sourceId] : [],
+            top_k: Number(nodeCfg.topK || 3),
+            similarity_threshold: 0.05,
+            chunks: candidates,
+          })
+        : { matches: [] };
+      lastOutput = {
+        ...(typeof lastOutput === 'object' && lastOutput !== null ? (lastOutput as Record<string, unknown>) : {}),
+        retrievedCount: ragOut.matches.length,
+        retrievedContexts: ragOut.matches.map((m) => ({
+          filename: m.filename,
+          similarity: m.similarity,
+          content: m.content,
+        })),
+      };
+    } else if (node.nodeType === 'TOOL') {
+      const toolId = typeof nodeCfg.toolId === 'string' ? nodeCfg.toolId : undefined;
+      if (toolId) {
+        const toolResult = await invokeRegisteredTool(
+          executionId,
+          organizationId,
+          toolId,
+          (typeof lastOutput === 'object' && lastOutput !== null ? lastOutput : {}) as Record<string, unknown>
+        );
+        lastOutput = { toolResult };
+      }
+    } else if (node.nodeType === 'CONDITIONAL') {
+      const containsKeyword = typeof nodeCfg.contains === 'string' ? nodeCfg.contains.toLowerCase() : '';
+      const serialized = JSON.stringify(lastOutput).toLowerCase();
+      const matched = containsKeyword ? serialized.includes(containsKeyword) : true;
+      lastOutput = {
+        ...(typeof lastOutput === 'object' && lastOutput !== null ? (lastOutput as Record<string, unknown>) : {}),
+        conditionMatched: matched,
+      };
+    } else if (node.nodeType === 'LLM') {
+      const model = typeof nodeCfg.model === 'string' ? nodeCfg.model : 'mock-gpt-4o-mini';
       const gen = await getAiClient().generateCompletion({
         organization_id: organizationId,
         provider_type: 'mock',
-        model: 'mock-gpt-4o-mini',
+        model,
         messages: [
           { role: 'system', content: `Workflow node: ${node.label}` },
           { role: 'user', content: JSON.stringify(lastOutput) },
         ],
+      });
+      const pTok = gen.usage.prompt_tokens ?? 0;
+      const cTok = gen.usage.completion_tokens ?? 0;
+      const totTok = gen.usage.total_tokens ?? pTok + cTok;
+      const cost = estimateCostUsd(gen.model, totTok);
+      totalPromptTokens += pTok;
+      totalCompletionTokens += cTok;
+      totalTokens += totTok;
+      totalCostUsd = Number((totalCostUsd + cost).toFixed(6));
+
+      await prisma.usageRecord.create({
+        data: {
+          organizationId,
+          executionId,
+          providerType: gen.provider_used.toUpperCase(),
+          modelName: gen.model,
+          promptTokens: pTok,
+          completionTokens: cTok,
+          totalTokens: totTok,
+          estimatedCostUsd: cost,
+          isEstimatedUsage: gen.usage.is_estimated_usage,
+        },
       });
       lastOutput = { llmText: gen.content, node: node.label };
     }
@@ -683,9 +786,14 @@ async function executeWorkflowRun(
     data: {
       status: 'COMPLETED',
       currentStepIndex: stepIdx,
+      promptTokens: totalPromptTokens,
+      completionTokens: totalCompletionTokens,
+      totalTokens,
+      estimatedCostUsd: totalCostUsd,
       outputPayload: redactSensitiveData(lastOutput) as Prisma.InputJsonValue,
       durationMs: Date.now() - startedAt.getTime(),
       completedAt: new Date(),
     },
   });
+  await appendTrace(executionId, 'workflow.completed', `Workflow execution completed in ${stepIdx} steps`);
 }

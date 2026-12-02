@@ -29,6 +29,7 @@ yarn-debug.log*
 yarn-error.log*
 uploads/
 tmp/
+.pglite/
 
 # IDE & OS
 .DS_Store

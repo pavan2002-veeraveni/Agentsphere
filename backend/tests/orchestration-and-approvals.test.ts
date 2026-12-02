@@ -129,4 +129,39 @@ describe('Orchestration Engine, Human Approvals, Knowledge & Workflows', () => {
     expect(approve.status).toBe(200);
     expect(approve.body.data.executionStatus).toBe('COMPLETED');
   });
+
+  it('executes KNOWLEDGE_RETRIEVAL, CONDITIONAL, and LLM workflow nodes with token accounting', async () => {
+    const wfCreate = await request(app)
+      .post('/api/v1/workflows')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        name: 'RAG + Conditional Pipeline',
+        nodes: [
+          { nodeKey: 't1', nodeType: 'TRIGGER', label: 'Start', positionX: 0, positionY: 0 },
+          { nodeKey: 'r1', nodeType: 'KNOWLEDGE_RETRIEVAL', label: 'Lookup SLA', positionX: 180, positionY: 0, config: { topK: 2 } },
+          { nodeKey: 'c1', nodeType: 'CONDITIONAL', label: 'Check SLA Match', positionX: 360, positionY: 0, config: { contains: 'sla' } },
+          { nodeKey: 'l1', nodeType: 'LLM', label: 'Summarize SLA', positionX: 540, positionY: 0 },
+          { nodeKey: 'o1', nodeType: 'OUTPUT', label: 'Finish', positionX: 720, positionY: 0 },
+        ],
+        edges: [
+          { edgeKey: 'e1', sourceNodeKey: 't1', targetNodeKey: 'r1' },
+          { edgeKey: 'e2', sourceNodeKey: 'r1', targetNodeKey: 'c1' },
+          { edgeKey: 'e3', sourceNodeKey: 'c1', targetNodeKey: 'l1' },
+          { edgeKey: 'e4', sourceNodeKey: 'l1', targetNodeKey: 'o1' },
+        ],
+      });
+    expect(wfCreate.status).toBe(201);
+    const wfId = wfCreate.body.data.id;
+
+    await request(app).post(`/api/v1/workflows/${wfId}/publish`).set('Authorization', `Bearer ${ownerToken}`);
+    const exec = await request(app)
+      .post(`/api/v1/workflows/${wfId}/execute`)
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .send({ input: { query: '15-minute P1 incident response SLA' } });
+
+    expect(exec.status).toBe(201);
+    expect(exec.body.data.status).toBe('COMPLETED');
+    expect(exec.body.data.totalTokens).toBeGreaterThan(0);
+    expect(exec.body.data.steps.length).toBe(5);
+  });
 });

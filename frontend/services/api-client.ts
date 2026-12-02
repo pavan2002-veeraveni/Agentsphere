@@ -8,6 +8,13 @@ const TOKEN_KEYS = {
   orgId: 'agentsphere_active_org_id',
 };
 
+export interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  [key: string]: unknown;
+}
+
 export function getStoredTokens() {
   if (typeof window === 'undefined') return { accessToken: null, refreshToken: null, orgId: null };
   return {
@@ -36,27 +43,39 @@ export function clearStoredTokens() {
   localStorage.removeItem(TOKEN_KEYS.orgId);
 }
 
+let inflightRefresh: Promise<string | null> | null = null;
+
 async function tryRefresh(): Promise<string | null> {
-  const { refreshToken } = getStoredTokens();
-  if (!refreshToken) return null;
-  const res = await fetch(`${API_BASE}/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken }),
-  });
-  if (!res.ok) {
-    clearStoredTokens();
-    return null;
+  if (inflightRefresh) {
+    return inflightRefresh;
   }
-  const body = (await res.json()) as ApiEnvelope<{ accessToken: string; refreshToken: string }>;
-  setStoredTokens(body.data.accessToken, body.data.refreshToken);
-  return body.data.accessToken;
+  inflightRefresh = (async () => {
+    const { refreshToken } = getStoredTokens();
+    if (!refreshToken) return null;
+    try {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) {
+        clearStoredTokens();
+        return null;
+      }
+      const body = (await res.json()) as ApiEnvelope<{ accessToken: string; refreshToken: string }>;
+      setStoredTokens(body.data.accessToken, body.data.refreshToken);
+      return body.data.accessToken;
+    } finally {
+      inflightRefresh = null;
+    }
+  })();
+  return inflightRefresh;
 }
 
-export async function apiRequest<T>(
+export async function apiRequestWithMeta<T>(
   path: string,
   options: RequestInit & { skipAuth?: boolean } = {}
-): Promise<T> {
+): Promise<{ data: T; meta?: PaginationMeta }> {
   const { accessToken, orgId } = getStoredTokens();
   const headers = new Headers(options.headers);
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -82,5 +101,13 @@ export async function apiRequest<T>(
   if (!res.ok || json.success === false) {
     throw new Error(json.error?.message || `Request failed with status ${res.status}`);
   }
-  return json.data;
+  return { data: json.data, meta: json.meta as PaginationMeta | undefined };
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit & { skipAuth?: boolean } = {}
+): Promise<T> {
+  const result = await apiRequestWithMeta<T>(path, options);
+  return result.data;
 }

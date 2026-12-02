@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatCurrency, formatNumber } from '@/lib/utils';
+import { useAuth } from '@/providers/AppProviders';
 import { apiRequest } from '@/services/api-client';
 import { Badge, Button, Card, Input, StatePanel } from '@/components/ui/primitives';
 
@@ -15,8 +16,11 @@ interface BillingData {
 
 export default function BillingPage() {
   const qc = useQueryClient();
+  const { hasPermission } = useAuth();
+  const canManageBilling = hasPermission('billing:manage');
   const [tokenCap, setTokenCap] = useState('');
   const [spendCap, setSpendCap] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const { data: billing, isLoading, error } = useQuery({
     queryKey: ['billing-subscription'],
@@ -30,7 +34,11 @@ export default function BillingPage() {
   const subscribe = useMutation({
     mutationFn: (planCode: string) =>
       apiRequest('/billing/subscribe', { method: 'POST', body: JSON.stringify({ planCode }) }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['billing-subscription'] }),
+    onSuccess: () => {
+      setActionError(null);
+      void qc.invalidateQueries({ queryKey: ['billing-subscription'] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Subscription change failed'),
   });
 
   const updateLimits = useMutation({
@@ -43,10 +51,12 @@ export default function BillingPage() {
         }),
       }),
     onSuccess: () => {
+      setActionError(null);
       setTokenCap('');
       setSpendCap('');
       void qc.invalidateQueries({ queryKey: ['billing-subscription'] });
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to update limits'),
   });
 
   return (
@@ -55,6 +65,8 @@ export default function BillingPage() {
         <h1 className="text-2xl font-bold tracking-tight">Usage & Billing</h1>
         <p className="text-sm text-muted-foreground">Manage simulated subscription plans, token quotas, spend caps, and billing events</p>
       </div>
+
+      {actionError && <Card className="p-3 bg-destructive/15 text-destructive text-xs">{actionError}</Card>}
 
       <StatePanel loading={isLoading} error={error instanceof Error ? error.message : null}>
         {billing && (
@@ -100,7 +112,7 @@ export default function BillingPage() {
                   <Button
                     size="sm"
                     variant={billing.subscription?.plan.code === plan.code ? 'secondary' : 'primary'}
-                    disabled={billing.subscription?.plan.code === plan.code}
+                    disabled={!canManageBilling || billing.subscription?.plan.code === plan.code || subscribe.isPending}
                     onClick={() => subscribe.mutate(plan.code)}
                   >
                     {billing.subscription?.plan.code === plan.code ? 'Current Plan' : 'Switch Plan'}
@@ -109,26 +121,30 @@ export default function BillingPage() {
               ))}
             </div>
 
-            <Card className="p-5 space-y-3">
-              <h2 className="font-semibold text-sm">Configure Usage Limits</h2>
-              <div className="flex flex-wrap gap-3">
-                <Input
-                  className="w-48"
-                  type="number"
-                  placeholder="Monthly token limit"
-                  value={tokenCap}
-                  onChange={(e) => setTokenCap(e.target.value)}
-                />
-                <Input
-                  className="w-48"
-                  type="number"
-                  placeholder="Monthly spend cap USD"
-                  value={spendCap}
-                  onChange={(e) => setSpendCap(e.target.value)}
-                />
-                <Button onClick={() => updateLimits.mutate()}>Save Limits</Button>
-              </div>
-            </Card>
+            {canManageBilling && (
+              <Card className="p-5 space-y-3">
+                <h2 className="font-semibold text-sm">Configure Usage Limits</h2>
+                <div className="flex flex-wrap gap-3">
+                  <Input
+                    className="w-48"
+                    type="number"
+                    placeholder="Monthly token limit"
+                    value={tokenCap}
+                    onChange={(e) => setTokenCap(e.target.value)}
+                  />
+                  <Input
+                    className="w-48"
+                    type="number"
+                    placeholder="Monthly spend cap USD"
+                    value={spendCap}
+                    onChange={(e) => setSpendCap(e.target.value)}
+                  />
+                  <Button onClick={() => updateLimits.mutate()} disabled={updateLimits.isPending || (!tokenCap && !spendCap)}>
+                    Save Limits
+                  </Button>
+                </div>
+              </Card>
+            )}
 
             <Card className="p-5 space-y-3">
               <h2 className="font-semibold text-sm">Billing Events</h2>

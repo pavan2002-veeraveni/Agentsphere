@@ -12,7 +12,16 @@ interface DocItem {
   fileSizeBytes: number;
   status: string;
   chunkCount: number;
-  knowledgeSource?: { name: string };
+  knowledgeSource?: { id: string; name: string };
+}
+
+interface KnowledgeSourceItem {
+  id: string;
+  name: string;
+  description?: string;
+  chunkSize: number;
+  chunkOverlap: number;
+  _count?: { documents: number };
 }
 
 interface SearchMatch {
@@ -24,14 +33,36 @@ interface SearchMatch {
 
 export default function KnowledgePage() {
   const qc = useQueryClient();
+  const [sourceName, setSourceName] = useState('');
+  const [selectedSourceId, setSelectedSourceId] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchMatch[] | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const { data: sources } = useQuery({
+    queryKey: ['knowledge-sources'],
+    queryFn: () => apiRequest<KnowledgeSourceItem[]>('/knowledge/sources'),
+  });
 
   const { data: docs, isLoading, error } = useQuery({
     queryKey: ['knowledge-documents'],
     queryFn: () => apiRequest<DocItem[]>('/knowledge/documents'),
+  });
+
+  const createSource = useMutation({
+    mutationFn: () =>
+      apiRequest<KnowledgeSourceItem>('/knowledge/sources', {
+        method: 'POST',
+        body: JSON.stringify({ name: sourceName }),
+      }),
+    onSuccess: (created) => {
+      setActionError(null);
+      setSourceName('');
+      setSelectedSourceId(created.id);
+      void qc.invalidateQueries({ queryKey: ['knowledge-sources'] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to create knowledge source'),
   });
 
   const uploadDoc = useMutation({
@@ -39,24 +70,37 @@ export default function KnowledgePage() {
       if (!file) throw new Error('Select a file first');
       const form = new FormData();
       form.append('file', file);
+      if (selectedSourceId || sources?.[0]?.id) {
+        form.append('knowledgeSourceId', selectedSourceId || sources![0].id);
+      }
       return apiRequest('/knowledge/documents', { method: 'POST', body: form });
     },
     onSuccess: () => {
       setFile(null);
-      setUploadError(null);
+      setActionError(null);
       void qc.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      void qc.invalidateQueries({ queryKey: ['knowledge-sources'] });
     },
-    onError: (err) => setUploadError(err instanceof Error ? err.message : 'Upload failed'),
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Upload failed'),
   });
 
   const reindexDoc = useMutation({
     mutationFn: (id: string) => apiRequest(`/knowledge/documents/${id}/reindex`, { method: 'POST' }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['knowledge-documents'] }),
+    onSuccess: () => {
+      setActionError(null);
+      void qc.invalidateQueries({ queryKey: ['knowledge-documents'] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Re-index failed'),
   });
 
   const deleteDoc = useMutation({
     mutationFn: (id: string) => apiRequest(`/knowledge/documents/${id}`, { method: 'DELETE' }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['knowledge-documents'] }),
+    onSuccess: () => {
+      setActionError(null);
+      void qc.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      void qc.invalidateQueries({ queryKey: ['knowledge-sources'] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Delete failed'),
   });
 
   const searchKnowledge = useMutation({
@@ -65,20 +109,59 @@ export default function KnowledgePage() {
         method: 'POST',
         body: JSON.stringify({ query: searchQuery, topK: 5 }),
       }),
-    onSuccess: (res) => setSearchResults(res.matches),
+    onSuccess: (res) => {
+      setActionError(null);
+      setSearchResults(res.matches);
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Search failed'),
   });
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Knowledge Management</h1>
-        <p className="text-sm text-muted-foreground">Upload PDF, DOCX, TXT, Markdown, or CSV documents for tenant-isolated RAG indexing</p>
+        <p className="text-sm text-muted-foreground">Organize knowledge sources and upload PDF, DOCX, TXT, Markdown, or CSV documents for tenant-isolated RAG indexing</p>
       </div>
+
+      {actionError && <Card className="p-3 bg-destructive/15 text-destructive text-xs">{actionError}</Card>}
+
+      <Card className="p-5 space-y-3">
+        <h2 className="font-semibold text-sm">Knowledge Sources</h2>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            className="w-64"
+            placeholder="New Knowledge Source Name"
+            value={sourceName}
+            onChange={(e) => setSourceName(e.target.value)}
+          />
+          <Button size="sm" onClick={() => createSource.mutate()} disabled={!sourceName || createSource.isPending}>
+            Create Source
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {(sources || []).map((s) => (
+            <Badge key={s.id} tone="info">
+              {s.name} ({s._count?.documents ?? 0} docs)
+            </Badge>
+          ))}
+        </div>
+      </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-5 space-y-3">
           <h2 className="font-semibold text-sm">Upload Document</h2>
-          {uploadError && <p className="text-xs text-destructive">{uploadError}</p>}
+          <select
+            className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs"
+            value={selectedSourceId || sources?.[0]?.id || ''}
+            onChange={(e) => setSelectedSourceId(e.target.value)}
+          >
+            {!(sources || []).length && <option value="">Default Knowledge Base (auto-created)</option>}
+            {(sources || []).map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
           <input
             type="file"
             accept=".pdf,.docx,.txt,.md,.csv"

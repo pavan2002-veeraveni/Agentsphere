@@ -33,7 +33,7 @@ class DeterministicHashEmbedder(EmbeddingProvider):
                     features.append((f"c:{tok[i:i+3]}", 0.4))
 
         for feat, weight in features:
-            digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=8).digest()
+            digest = hashlib.sha256(feat.encode("utf-8")).digest()[:8]
             bucket = int.from_bytes(digest[:4], "little") % self.dimensions
             sign = 1.0 if (digest[4] & 1) == 0 else -1.0
             vec[bucket] += sign * weight

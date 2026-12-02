@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { PrismaClient, RoleSlug } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { encryptSecret, sha256Hex } from '../src/utils/crypto';
@@ -63,17 +64,34 @@ export const ROLE_PERMISSION_MAP: Record<RoleSlug, string[]> = {
 function deterministicHashVector(text: string, dims = 384): number[] {
   const vec = new Array<number>(dims).fill(0);
   const tokens = text.toLowerCase().match(/[a-z0-9]+/g) || [];
-  for (const tok of tokens) {
-    let h = 2166136261;
-    for (let i = 0; i < tok.length; i++) {
-      h ^= tok.charCodeAt(i);
-      h = Math.imul(h, 16777619);
+  if (tokens.length === 0) return vec;
+
+  const features: Array<[string, number]> = [];
+  for (let idx = 0; idx < tokens.length; idx++) {
+    const tok = tokens[idx];
+    features.push([`u:${tok}`, 1.5]);
+    if (idx + 1 < tokens.length) {
+      features.push([`b:${tok}_${tokens[idx + 1]}`, 1.2]);
     }
-    const idx = Math.abs(h) % dims;
-    vec[idx] += (h & 1) === 0 ? 1 : -1;
+    if (tok.length >= 3) {
+      for (let i = 0; i <= tok.length - 3; i++) {
+        features.push([`c:${tok.slice(i, i + 3)}`, 0.4]);
+      }
+    }
   }
-  const norm = Math.sqrt(vec.reduce((acc, v) => acc + v * v, 0)) || 1;
-  return vec.map((v) => Number((v / norm).toFixed(6)));
+
+  for (const [feat, weight] of features) {
+    const digest = crypto.createHash('sha256').update(feat, 'utf8').digest();
+    const bucket = digest.readUInt32LE(0) % dims;
+    const sign = (digest[4] & 1) === 0 ? 1.0 : -1.0;
+    vec[bucket] += sign * weight;
+  }
+
+  const norm = Math.sqrt(vec.reduce((acc, v) => acc + v * v, 0));
+  if (norm > 0) {
+    return vec.map((v) => Number((v / norm).toFixed(6)));
+  }
+  return vec;
 }
 
 export async function seedDatabase(prisma: PrismaClient) {
@@ -419,6 +437,17 @@ export async function seedDatabase(prisma: PrismaClient) {
         vectorData: deterministicHashVector(content),
       },
     });
+  } else {
+    // Keep seeded vector aligned with DeterministicHashEmbedder across restarts
+    const seededChunk = await prisma.documentChunk.findFirst({
+      where: { documentId: acmeDoc.id, chunkIndex: 0 },
+    });
+    if (seededChunk) {
+      await prisma.embedding.updateMany({
+        where: { chunkId: seededChunk.id },
+        data: { vectorData: deterministicHashVector(seededChunk.content) },
+      });
+    }
   }
 
   // 9. Agents

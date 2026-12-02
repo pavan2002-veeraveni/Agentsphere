@@ -31,28 +31,50 @@ interface WorkflowRecord {
   }>;
 }
 
-const DEFAULT_NODES: Node[] = [
-  { id: 'trigger-1', position: { x: 40, y: 120 }, data: { label: 'TRIGGER: Incoming Event', nodeType: 'TRIGGER' } },
-  { id: 'rag-1', position: { x: 260, y: 120 }, data: { label: 'KNOWLEDGE_RETRIEVAL: Context', nodeType: 'KNOWLEDGE_RETRIEVAL' } },
-  { id: 'llm-1', position: { x: 480, y: 120 }, data: { label: 'LLM: Analyze Request', nodeType: 'LLM' } },
-  { id: 'approval-1', position: { x: 700, y: 120 }, data: { label: 'HUMAN_APPROVAL: Gate', nodeType: 'HUMAN_APPROVAL' } },
-  { id: 'output-1', position: { x: 920, y: 120 }, data: { label: 'OUTPUT: Response', nodeType: 'OUTPUT' } },
+const STARTER_NODES: Node[] = [
+  { id: 'trigger-1', position: { x: 40, y: 120 }, data: { label: 'TRIGGER: Incoming Event', rawLabel: 'Incoming Event', nodeType: 'TRIGGER' } },
+  { id: 'rag-1', position: { x: 260, y: 120 }, data: { label: 'KNOWLEDGE_RETRIEVAL: Context', rawLabel: 'Context', nodeType: 'KNOWLEDGE_RETRIEVAL' } },
+  { id: 'llm-1', position: { x: 480, y: 120 }, data: { label: 'LLM: Analyze Request', rawLabel: 'Analyze Request', nodeType: 'LLM' } },
+  { id: 'approval-1', position: { x: 700, y: 120 }, data: { label: 'HUMAN_APPROVAL: Gate', rawLabel: 'Gate', nodeType: 'HUMAN_APPROVAL' } },
+  { id: 'output-1', position: { x: 920, y: 120 }, data: { label: 'OUTPUT: Response', rawLabel: 'Response', nodeType: 'OUTPUT' } },
 ];
 
-const DEFAULT_EDGES: Edge[] = [
+const STARTER_EDGES: Edge[] = [
   { id: 'e1', source: 'trigger-1', target: 'rag-1' },
   { id: 'e2', source: 'rag-1', target: 'llm-1' },
   { id: 'e3', source: 'llm-1', target: 'approval-1' },
   { id: 'e4', source: 'approval-1', target: 'output-1' },
 ];
 
+function serializeGraph(nodes: Node[], edges: Edge[]) {
+  return {
+    nodes: nodes.map((n) => {
+      const nodeType = (n.data.nodeType as NodeKind) || 'LLM';
+      const raw = String(n.data.rawLabel || n.data.label || n.id).replace(new RegExp(`^${nodeType}:\\s*`), '');
+      return {
+        nodeKey: n.id,
+        nodeType,
+        label: raw,
+        positionX: n.position.x,
+        positionY: n.position.y,
+      };
+    }),
+    edges: edges.map((e) => ({
+      edgeKey: e.id,
+      sourceNodeKey: e.source,
+      targetNodeKey: e.target,
+    })),
+  };
+}
+
 export default function WorkflowsPage() {
   const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState<string>('');
   const [newName, setNewName] = useState('');
-  const [nodes, setNodes, onNodesChange] = useNodesState(DEFAULT_NODES);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(DEFAULT_EDGES);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const { data: workflows, isLoading, error } = useQuery({
     queryKey: ['workflows'],
@@ -73,7 +95,7 @@ export default function WorkflowsPage() {
         ver.nodes.map((n) => ({
           id: n.nodeKey,
           position: { x: n.positionX, y: n.positionY },
-          data: { label: `${n.nodeType}: ${n.label}`, nodeType: n.nodeType },
+          data: { label: `${n.nodeType}: ${n.label}`, rawLabel: n.label, nodeType: n.nodeType },
         }))
       );
       setEdges(
@@ -99,70 +121,51 @@ export default function WorkflowsPage() {
       {
         id,
         position: { x: 120 + nds.length * 40, y: 220 },
-        data: { label: `${kind}: New Step`, nodeType: kind },
+        data: { label: `${kind}: New Step`, rawLabel: 'New Step', nodeType: kind },
       },
     ]);
   };
 
   const createWorkflow = useMutation({
-    mutationFn: () =>
-      apiRequest<WorkflowRecord>('/workflows', {
+    mutationFn: () => {
+      const initial = nodes.length > 0 ? serializeGraph(nodes, edges) : serializeGraph(STARTER_NODES, STARTER_EDGES);
+      return apiRequest<WorkflowRecord>('/workflows', {
         method: 'POST',
-        body: JSON.stringify({
-          name: newName,
-          nodes: nodes.map((n) => ({
-            nodeKey: n.id,
-            nodeType: (n.data.nodeType as NodeKind) || 'LLM',
-            label: String(n.data.label || n.id),
-            positionX: n.position.x,
-            positionY: n.position.y,
-          })),
-          edges: edges.map((e) => ({
-            edgeKey: e.id,
-            sourceNodeKey: e.source,
-            targetNodeKey: e.target,
-          })),
-        }),
-      }),
+        body: JSON.stringify({ name: newName, ...initial }),
+      });
+    },
     onSuccess: (wf) => {
+      setActionError(null);
       setNewName('');
       setSelectedId(wf.id);
       setStatusMsg('Workflow created.');
       void qc.invalidateQueries({ queryKey: ['workflows'] });
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to create workflow'),
   });
 
   const saveGraph = useMutation({
     mutationFn: () =>
       apiRequest(`/workflows/${selectedId}/graph`, {
         method: 'PUT',
-        body: JSON.stringify({
-          nodes: nodes.map((n) => ({
-            nodeKey: n.id,
-            nodeType: (n.data.nodeType as NodeKind) || 'LLM',
-            label: String(n.data.label || n.id),
-            positionX: n.position.x,
-            positionY: n.position.y,
-          })),
-          edges: edges.map((e) => ({
-            edgeKey: e.id,
-            sourceNodeKey: e.source,
-            targetNodeKey: e.target,
-          })),
-        }),
+        body: JSON.stringify(serializeGraph(nodes, edges)),
       }),
     onSuccess: () => {
+      setActionError(null);
       setStatusMsg('Workflow graph saved as new draft version.');
       void qc.invalidateQueries({ queryKey: ['workflows'] });
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to save workflow graph'),
   });
 
   const publishWorkflow = useMutation({
     mutationFn: () => apiRequest(`/workflows/${selectedId}/publish`, { method: 'POST' }),
     onSuccess: () => {
+      setActionError(null);
       setStatusMsg('Workflow published!');
       void qc.invalidateQueries({ queryKey: ['workflows'] });
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Workflow validation/publish failed'),
   });
 
   const executeWorkflow = useMutation({
@@ -171,7 +174,11 @@ export default function WorkflowsPage() {
         method: 'POST',
         body: JSON.stringify({ input: { triggeredFrom: 'visual-builder' } }),
       }),
-    onSuccess: (res) => setStatusMsg(`Execution ${res.id.slice(0, 8)} status: ${res.status}`),
+    onSuccess: (res) => {
+      setActionError(null);
+      setStatusMsg(`Execution ${res.id.slice(0, 8)} status: ${res.status}`);
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Workflow execution failed'),
   });
 
   return (
@@ -188,11 +195,13 @@ export default function WorkflowsPage() {
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
           />
-          <Button onClick={() => createWorkflow.mutate()} disabled={!newName}>
+          <Button onClick={() => createWorkflow.mutate()} disabled={!newName || createWorkflow.isPending}>
             Create New
           </Button>
         </div>
       </div>
+
+      {actionError && <Card className="p-3 bg-destructive/15 text-destructive text-xs">{actionError}</Card>}
 
       <StatePanel loading={isLoading} error={error instanceof Error ? error.message : null}>
         <Card className="p-4 space-y-3">
@@ -203,6 +212,7 @@ export default function WorkflowsPage() {
                 value={selectedId}
                 onChange={(e) => setSelectedId(e.target.value)}
               >
+                {!(workflows || []).length && <option value="">No workflows saved yet</option>}
                 {(workflows || []).map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name} ({w.status})
@@ -213,6 +223,16 @@ export default function WorkflowsPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setNodes(STARTER_NODES);
+                  setEdges(STARTER_EDGES);
+                }}
+              >
+                Load Starter Template
+              </Button>
               <Button size="sm" variant="outline" onClick={() => saveGraph.mutate()} disabled={!selectedId}>
                 Save Graph
               </Button>

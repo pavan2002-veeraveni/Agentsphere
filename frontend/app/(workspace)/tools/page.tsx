@@ -29,6 +29,7 @@ export default function ToolsPage() {
   const [approvalPolicy, setApprovalPolicy] = useState('ON_HIGH_RISK');
   const [inputSchemaStr, setInputSchemaStr] = useState('{"type":"object","properties":{"query":{"type":"string"}}}');
   const [testOutput, setTestOutput] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [credInputs, setCredInputs] = useState<Record<string, { label: string; value: string }>>({});
 
   const { data: tools, isLoading, error } = useQuery({
@@ -37,8 +38,14 @@ export default function ToolsPage() {
   });
 
   const registerTool = useMutation({
-    mutationFn: () =>
-      apiRequest('/tools', {
+    mutationFn: async () => {
+      let parsedSchema: Record<string, unknown>;
+      try {
+        parsedSchema = JSON.parse(inputSchemaStr) as Record<string, unknown>;
+      } catch {
+        throw new Error('Input JSON Schema is not valid JSON');
+      }
+      return apiRequest('/tools', {
         method: 'POST',
         body: JSON.stringify({
           name,
@@ -47,20 +54,27 @@ export default function ToolsPage() {
           allowedDomains: allowedDomains.split(',').map((s) => s.trim()).filter(Boolean),
           riskLevel,
           approvalPolicy,
-          inputSchema: JSON.parse(inputSchemaStr),
+          inputSchema: parsedSchema,
         }),
-      }),
+      });
+    },
     onSuccess: () => {
+      setActionError(null);
       setName('');
       setDescription('');
       void qc.invalidateQueries({ queryKey: ['tools'] });
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to register tool'),
   });
 
   const toggleTool = useMutation({
     mutationFn: ({ id, isEnabled }: { id: string; isEnabled: boolean }) =>
       apiRequest(`/tools/${id}`, { method: 'PATCH', body: JSON.stringify({ isEnabled }) }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['tools'] }),
+    onSuccess: () => {
+      setActionError(null);
+      void qc.invalidateQueries({ queryKey: ['tools'] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to toggle tool'),
   });
 
   const saveCredential = useMutation({
@@ -69,14 +83,31 @@ export default function ToolsPage() {
         method: 'POST',
         body: JSON.stringify({ label, secretValue }),
       }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['tools'] }),
+    onSuccess: (_res, vars) => {
+      setActionError(null);
+      setCredInputs((p) => ({ ...p, [vars.toolId]: { label: vars.label, value: '' } }));
+      void qc.invalidateQueries({ queryKey: ['tools'] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to store credential'),
   });
 
   const testTool = useMutation({
     mutationFn: (id: string) =>
       apiRequest(`/tools/${id}/test`, { method: 'POST', body: JSON.stringify({ payload: { query: 'ping' } }) }),
-    onSuccess: (res) => setTestOutput(JSON.stringify(res, null, 2)),
+    onSuccess: (res) => {
+      setActionError(null);
+      setTestOutput(JSON.stringify(res, null, 2));
+    },
     onError: (err) => setTestOutput(err instanceof Error ? err.message : 'Test failed'),
+  });
+
+  const deleteTool = useMutation({
+    mutationFn: (id: string) => apiRequest(`/tools/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setActionError(null);
+      void qc.invalidateQueries({ queryKey: ['tools'] });
+    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Failed to delete tool'),
   });
 
   return (
@@ -85,6 +116,8 @@ export default function ToolsPage() {
         <h1 className="text-2xl font-bold tracking-tight">Tool Registry</h1>
         <p className="text-sm text-muted-foreground">SSRF-hardened external HTTP tools, schemas, encrypted credentials, and approval policies</p>
       </div>
+
+      {actionError && <Card className="p-3 bg-destructive/15 text-destructive text-xs">{actionError}</Card>}
 
       <Card className="p-5 space-y-3">
         <h2 className="font-semibold text-sm">Register External Tool</h2>
@@ -115,8 +148,8 @@ export default function ToolsPage() {
           <Input className="md:col-span-2" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Tool description" />
           <Textarea className="md:col-span-2 font-mono text-xs" value={inputSchemaStr} onChange={(e) => setInputSchemaStr(e.target.value)} />
         </div>
-        <Button onClick={() => registerTool.mutate()} disabled={!name || !description}>
-          Register Tool
+        <Button onClick={() => registerTool.mutate()} disabled={!name || !description || registerTool.isPending}>
+          {registerTool.isPending ? 'Registering...' : 'Register Tool'}
         </Button>
       </Card>
 
@@ -179,6 +212,9 @@ export default function ToolsPage() {
                     onClick={() => saveCredential.mutate({ toolId: tool.id, label: cred.label, secretValue: cred.value })}
                   >
                     Store Encrypted Key
+                  </Button>
+                  <Button size="sm" variant="destructive" onClick={() => deleteTool.mutate(tool.id)}>
+                    Delete
                   </Button>
                 </div>
                 {tool.credentials.length > 0 && (

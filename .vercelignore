@@ -1,0 +1,15 @@
+node_modules/
+frontend/node_modules/
+frontend/.next/
+backend/node_modules/
+backend/dist/
+backend/.pglite/
+ai-service/.venv/
+ai-service/.pytest_cache/
+ai-service/__pycache__/
+.git/
+test-results/
+playwright-report/
+tmp/
+uploads/
+*.log

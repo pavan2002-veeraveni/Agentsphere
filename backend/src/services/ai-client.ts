@@ -126,14 +126,16 @@ export interface AiServiceClient {
 }
 
 async function callAiService<T>(path: string, method: 'POST' | 'DELETE', body?: unknown): Promise<T> {
-  const url = `${env.aiServiceUrl.replace(/\/$/, '')}${path}`;
+  const baseUrl = (process.env.AI_SERVICE_URL || env.aiServiceUrl).replace(/\/$/, '');
+  const internalToken = process.env.INTERNAL_SERVICE_TOKEN || env.internalServiceToken;
+  const url = `${baseUrl}${path}`;
   let response: Response;
   try {
     response = await fetch(url, {
       method,
       headers: {
         'Content-Type': 'application/json',
-        'X-Internal-Token': env.internalServiceToken,
+        'X-Internal-Token': internalToken,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });

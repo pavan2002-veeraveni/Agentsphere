@@ -20,6 +20,7 @@ backend/dist/
 .env.local
 .env.*.local
 !.env.example
+.vercel/
 
 # Logs & runtime
 logs/
@@ -41,3 +42,8 @@ Thumbs.db
 coverage/
 test-results/
 playwright-report/
+
+.vercel
+.env*
+
+.env*

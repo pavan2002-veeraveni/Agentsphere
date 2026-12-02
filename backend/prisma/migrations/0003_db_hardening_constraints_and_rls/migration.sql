@@ -48,11 +48,13 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agentsphere_app') THEN
     CREATE ROLE agentsphere_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
   END IF;
+  GRANT USAGE ON SCHEMA public TO agentsphere_app;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO agentsphere_app;
+  GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO agentsphere_app;
+EXCEPTION
+  WHEN insufficient_privilege THEN
+    RAISE NOTICE 'Skipping agentsphere_app role setup due to managed Postgres privilege limits; FORCE ROW LEVEL SECURITY remains active.';
 END $$;
-
-GRANT USAGE ON SCHEMA public TO agentsphere_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO agentsphere_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO agentsphere_app;
 
 DO $$
 DECLARE

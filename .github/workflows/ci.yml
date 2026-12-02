@@ -116,7 +116,13 @@ jobs:
           PGPASSWORD=agentsphere_ci_password psql -h localhost -U agentsphere -d agentsphere_restore -f /tmp/agentsphere_backup.sql >/dev/null
           PGPASSWORD=agentsphere_ci_password psql -h localhost -U agentsphere -d agentsphere_restore -tAc "SELECT count(*) FROM organizations;"
 
-      - name: Start full stack and verify service health
+      - name: Install Playwright Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm install --no-save @playwright/test
+          npx playwright install --with-deps chromium
+
+      - name: Start full stack and run Integration + Playwright E2E
         env:
           DATABASE_URL: postgresql://agentsphere:agentsphere_ci_password@localhost:5432/agentsphere?schema=public
           REDIS_URL: redis://localhost:6379
@@ -125,33 +131,36 @@ jobs:
           INTERNAL_SERVICE_TOKEN: ci-internal-token
           BACKEND_PORT: "4000"
           BACKEND_CORS_ORIGIN: http://localhost:3000,http://127.0.0.1:3000
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
         run: |
           (cd ai-service && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/ai.log 2>&1 &)
           (cd backend && node dist/server.js > /tmp/backend.log 2>&1 &)
           (cd backend && node dist/worker.js > /tmp/worker.log 2>&1 &)
           (cd frontend && HOSTNAME=0.0.0.0 PORT=3000 node .next/standalone/server.js > /tmp/frontend.log 2>&1 &)
 
+          READY=0
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:8000/health >/dev/null && curl -sf http://127.0.0.1:4000/health >/dev/null && curl -sf http://127.0.0.1:3000/login >/dev/null; then
-              echo "All services healthy!"
-              exit 0
+              READY=1
+              break
             fi
             sleep 2
           done
-          echo "=== AI LOG ===" && cat /tmp/ai.log || true
-          echo "=== BACKEND LOG ===" && cat /tmp/backend.log || true
-          echo "=== WORKER LOG ===" && cat /tmp/worker.log || true
-          echo "=== FRONTEND LOG ===" && cat /tmp/frontend.log || true
-          exit 1
 
-      - name: Run live Backend-AI integration contract test
-        run: BACKEND_URL=http://127.0.0.1:4000 AI_SERVICE_URL=http://127.0.0.1:8000 node tests/integration/backend_ai_contract.test.mjs
+          if [ "$READY" -ne 1 ]; then
+            echo "=== SERVICES FAILED TO BECOME HEALTHY ==="
+            cat /tmp/ai.log /tmp/backend.log /tmp/worker.log /tmp/frontend.log || true
+            exit 1
+          fi
 
-      - name: Install and run Playwright Chromium E2E
-        env:
-          NEXT_PUBLIC_APP_URL: http://localhost:3000
-        run: |
-          npm init -y >/dev/null 2>&1 || true
-          npm install --no-save @playwright/test
-          npx playwright install --with-deps chromium
-          npx playwright test tests/e2e/agentsphere.spec.ts --reporter=list
+          if ! BACKEND_URL=http://127.0.0.1:4000 AI_SERVICE_URL=http://127.0.0.1:8000 node tests/integration/backend_ai_contract.test.mjs; then
+            echo "=== CONTRACT TEST FAILED ==="
+            cat /tmp/ai.log /tmp/backend.log /tmp/worker.log || true
+            exit 1
+          fi
+
+          if ! npx playwright test tests/e2e/agentsphere.spec.ts --reporter=list; then
+            echo "=== PLAYWRIGHT E2E FAILED ==="
+            cat /tmp/ai.log /tmp/backend.log /tmp/worker.log /tmp/frontend.log || true
+            exit 1
+          fi

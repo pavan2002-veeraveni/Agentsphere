@@ -1,0 +1,43 @@
+export const openApiSpec = {
+  openapi: '3.0.3',
+  info: {
+    title: 'AgentSphere Core API',
+    version: '1.0.0',
+    description:
+      'Multi-Tenant AI Agent, Knowledge & Workflow Automation SaaS Platform REST API',
+  },
+  servers: [{ url: '/api/v1', description: 'API v1' }],
+  components: {
+    securitySchemes: {
+      bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      apiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-Api-Key' },
+    },
+  },
+  security: [{ bearerAuth: [] }],
+  paths: {
+    '/auth/register': { post: { summary: 'Register user and initial organization' } },
+    '/auth/login': { post: { summary: 'Authenticate user and issue JWT + refresh token' } },
+    '/auth/refresh': { post: { summary: 'Rotate refresh token' } },
+    '/auth/logout': { post: { summary: 'Revoke refresh token session' } },
+    '/auth/me': { get: { summary: 'Current authenticated profile and active tenant' } },
+    '/organizations': { get: { summary: 'List organizations' }, post: { summary: 'Create organization' } },
+    '/organizations/api-keys': { get: { summary: 'List scoped API keys' }, post: { summary: 'Create scoped API key' } },
+    '/members': { get: { summary: 'List organization members and invitations' } },
+    '/agents': { get: { summary: 'List agents' }, post: { summary: 'Create agent' } },
+    '/agents/{id}/publish': { post: { summary: 'Publish agent version' } },
+    '/prompts': { get: { summary: 'List prompts' }, post: { summary: 'Create prompt' } },
+    '/tools': { get: { summary: 'List registered tools' }, post: { summary: 'Register safe external tool' } },
+    '/knowledge/documents': { get: { summary: 'List documents' }, post: { summary: 'Upload and index document' } },
+    '/knowledge/search': { post: { summary: 'Tenant-isolated semantic vector retrieval' } },
+    '/workflows': { get: { summary: 'List visual workflows' }, post: { summary: 'Create workflow' } },
+    '/executions': { get: { summary: 'List executions' }, post: { summary: 'Trigger bounded agent execution' } },
+    '/approvals': { get: { summary: 'List human approval requests' } },
+    '/approvals/{id}/approve': { post: { summary: 'Approve and safely resume paused execution' } },
+    '/approvals/{id}/reject': { post: { summary: 'Reject and cancel paused execution' } },
+    '/providers': { get: { summary: 'List AI providers' }, post: { summary: 'Configure AI provider' } },
+    '/usage/summary': { get: { summary: 'Dashboard KPIs, trends, and provider health' } },
+    '/billing/subscription': { get: { summary: 'Current subscription, quotas, and billing events' } },
+    '/audit': { get: { summary: 'List tenant audit logs' } },
+    '/admin/overview': { get: { summary: 'Platform administrator overview' } },
+  },
+};

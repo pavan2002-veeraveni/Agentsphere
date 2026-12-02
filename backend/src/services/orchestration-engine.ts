@@ -1,6 +1,6 @@
 import { ExecutionStatus, Prisma } from '@prisma/client';
 import { env } from '../config/env';
-import { getPrisma } from '../database/prisma';
+import { getPrisma, withTenantContext } from '../database/prisma';
 import { recordAuditLog } from '../modules/audit/audit.service';
 import { decryptSecret } from '../utils/crypto';
 import { redactSensitiveData } from '../utils/redaction';
@@ -39,29 +39,45 @@ async function appendTrace(
   });
 }
 
-async function checkQuotaBeforeRun(organizationId: string): Promise<void> {
-  const prisma = getPrisma();
-  const limit = await prisma.usageLimit.findUnique({ where: { organizationId } });
-  if (!limit) return;
+async function checkQuotaBeforeRun(organizationId: string, currentExecutionId: string): Promise<void> {
+  await withTenantContext(organizationId, async (tx) => {
+    // Serialize concurrent quota & concurrency checks per tenant
+    await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, organizationId);
 
-  const startOfMonth = new Date();
-  startOfMonth.setUTCDate(1);
-  startOfMonth.setUTCHours(0, 0, 0, 0);
+    const limit = await tx.usageLimit.findUnique({ where: { organizationId } });
+    if (!limit) return;
 
-  const agg = await prisma.usageRecord.aggregate({
-    where: { organizationId, recordedAt: { gte: startOfMonth } },
-    _sum: { totalTokens: true, estimatedCostUsd: true },
+    const startOfMonth = new Date();
+    startOfMonth.setUTCDate(1);
+    startOfMonth.setUTCHours(0, 0, 0, 0);
+
+    const [agg, activeRuns] = await Promise.all([
+      tx.usageRecord.aggregate({
+        where: { organizationId, recordedAt: { gte: startOfMonth } },
+        _sum: { totalTokens: true, estimatedCostUsd: true },
+      }),
+      tx.execution.count({
+        where: {
+          organizationId,
+          id: { not: currentExecutionId },
+          status: { in: ['VALIDATING', 'QUEUED', 'RUNNING'] },
+        },
+      }),
+    ]);
+
+    const usedTokens = agg._sum.totalTokens || 0;
+    const usedSpend = agg._sum.estimatedCostUsd || 0;
+
+    if (usedTokens >= limit.monthlyTokenLimit) {
+      throw new AppError(429, 'TOKEN_QUOTA_EXCEEDED', 'Monthly organization token limit has been reached');
+    }
+    if (usedSpend >= limit.monthlySpendCapUsd) {
+      throw new AppError(429, 'SPEND_CAP_EXCEEDED', 'Monthly organization spend cap has been reached');
+    }
+    if (activeRuns >= limit.maxConcurrentRuns) {
+      throw new AppError(429, 'CONCURRENCY_LIMIT_EXCEEDED', 'Maximum concurrent organization executions reached');
+    }
   });
-
-  const usedTokens = agg._sum.totalTokens || 0;
-  const usedSpend = agg._sum.estimatedCostUsd || 0;
-
-  if (usedTokens >= limit.monthlyTokenLimit) {
-    throw new AppError(429, 'TOKEN_QUOTA_EXCEEDED', 'Monthly organization token limit has been reached');
-  }
-  if (usedSpend >= limit.monthlySpendCapUsd) {
-    throw new AppError(429, 'SPEND_CAP_EXCEEDED', 'Monthly organization spend cap has been reached');
-  }
 }
 
 export async function runExecutionStateMachine(executionId: string, organizationId: string): Promise<void> {
@@ -104,7 +120,7 @@ export async function runExecutionStateMachine(executionId: string, organization
       where: { id: execution.id },
       data: { status: 'VALIDATING', startedAt },
     });
-    await checkQuotaBeforeRun(organizationId);
+    await checkQuotaBeforeRun(organizationId, execution.id);
 
     await prisma.execution.update({
       where: { id: execution.id },
@@ -163,20 +179,22 @@ export async function runExecutionStateMachine(executionId: string, organization
         },
       });
 
-      // Strict tenant filter in DB query: organizationId MUST equal authenticated tenant
-      const chunks = await prisma.documentChunk.findMany({
-        where: {
-          organizationId,
-          document: {
+      // Strict tenant filter in DB query + PostgreSQL RLS context
+      const chunks = await withTenantContext(organizationId, (tx) =>
+        tx.documentChunk.findMany({
+          where: {
             organizationId,
-            deletedAt: null,
-            status: 'INDEXED',
-            knowledgeSourceId: { in: agent.knowledgeSourceIds },
+            document: {
+              organizationId,
+              deletedAt: null,
+              status: 'INDEXED',
+              knowledgeSourceId: { in: agent.knowledgeSourceIds },
+            },
           },
-        },
-        include: { document: true, embedding: true },
-        take: 250,
-      });
+          include: { document: true, embedding: true },
+          take: 250,
+        })
+      );
 
       const candidates = chunks
         .filter((c) => c.embedding && Array.isArray(c.embedding.vectorData))
@@ -462,9 +480,18 @@ export async function invokeRegisteredTool(
   executionId: string,
   organizationId: string,
   toolId: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  idempotencyKey?: string
 ): Promise<unknown> {
   const prisma = getPrisma();
+  const effectiveKey = idempotencyKey || `${executionId}:${toolId}:${JSON.stringify(args).slice(0, 64)}`;
+  const existingCall = await prisma.executionToolCall.findUnique({
+    where: { executionId_idempotencyKey: { executionId, idempotencyKey: effectiveKey } },
+  });
+  if (existingCall && existingCall.status === 'SUCCESS') {
+    return existingCall.responsePayload;
+  }
+
   const tool = await prisma.toolRegistry.findFirst({
     where: { id: toolId, organizationId, isEnabled: true, deletedAt: null },
     include: { credentials: true },
@@ -521,6 +548,7 @@ export async function invokeRegisteredTool(
     data: {
       executionId,
       toolId: tool.id,
+      idempotencyKey: effectiveKey,
       status,
       requestPayload: redactSensitiveData(args) as Prisma.InputJsonValue,
       responsePayload: redactSensitiveData(responsePayload) as Prisma.InputJsonValue,

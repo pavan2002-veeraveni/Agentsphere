@@ -20,6 +20,7 @@ export async function withTenantContext<T>(
 ): Promise<T> {
   const prisma = getPrisma();
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(`SET LOCAL ROLE agentsphere_app`);
     await tx.$executeRawUnsafe(
       `SELECT set_config('app.current_organization_id', $1, true)`,
       organizationId

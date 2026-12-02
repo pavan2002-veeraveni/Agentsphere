@@ -219,6 +219,7 @@ model User {
   approvalEvents      ApprovalEvent[]          @relation("ApprovalEventActor")
   auditLogs           AuditLog[]               @relation("AuditActor")
   sentInvitations     OrganizationInvitation[] @relation("InvitationSender")
+  createdPromptVersions PromptVersion[]        @relation("PromptVersionCreator")
 
   @@index([email, deletedAt])
   @@map("users")
@@ -401,6 +402,7 @@ model PromptVersion {
   createdAt     DateTime     @default(now()) @map("created_at")
 
   prompt        Prompt         @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  createdBy     User?          @relation("PromptVersionCreator", fields: [createdById], references: [id], onDelete: SetNull)
   agentVersions AgentVersion[]
 
   @@unique([promptId, versionNumber])
@@ -432,8 +434,9 @@ model Agent {
   organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   providerConfig ProviderConfig? @relation(fields: [providerConfigId], references: [id], onDelete: SetNull)
   prompt         Prompt?         @relation(fields: [promptId], references: [id], onDelete: SetNull)
-  versions       AgentVersion[]
-  executions     Execution[]
+  versions          AgentVersion[]
+  executions        Execution[]
+  evaluationResults EvaluationResult[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, status, deletedAt])
@@ -790,7 +793,9 @@ model ExecutionToolCall {
   execution Execution    @relation(fields: [executionId], references: [id], onDelete: Cascade)
   tool      ToolRegistry @relation(fields: [toolId], references: [id], onDelete: Cascade)
 
+  @@unique([executionId, idempotencyKey])
   @@index([executionId])
+  @@index([toolId, createdAt])
   @@map("execution_tool_calls")
 }
 
@@ -949,6 +954,7 @@ model UsageRecord {
   execution    Execution?   @relation(fields: [executionId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, recordedAt])
+  @@index([organizationId, executionId])
   @@map("usage_records")
 }
 
@@ -988,6 +994,7 @@ model AuditLog {
   actor        User?         @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, createdAt])
+  @@index([organizationId, resourceType, createdAt])
   @@index([action, createdAt])
   @@map("audit_logs")
 }
@@ -1043,6 +1050,7 @@ model EvaluationResult {
 
   organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   dataset      EvaluationDataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  agent        Agent?            @relation(fields: [agentId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, datasetId])
   @@map("evaluation_results")

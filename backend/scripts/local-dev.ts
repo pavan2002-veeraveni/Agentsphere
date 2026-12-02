@@ -23,8 +23,12 @@ async function bootstrapLocal() {
     const rlsSql = fs
       .readFileSync(path.resolve(__dirname, '../prisma/migrations/0002_rls_and_pgvector/migration.sql'), 'utf8')
       .replace(/^\uFEFF/, '');
+    const hardSql = fs
+      .readFileSync(path.resolve(__dirname, '../prisma/migrations/0003_db_hardening_constraints_and_rls/migration.sql'), 'utf8')
+      .replace(/^\uFEFF/, '');
     await pglite.exec(initSql);
     await pglite.exec(rlsSql);
+    await pglite.exec(hardSql);
   }
 
   const baseAdapter = new PrismaPGlite(pglite);

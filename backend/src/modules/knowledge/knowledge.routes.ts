@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { getPrisma } from '../../database/prisma';
+import { getPrisma, withTenantContext } from '../../database/prisma';
 import { authenticateRequest } from '../../middleware/auth';
 import { requirePermission } from '../../middleware/rbac';
 import { validateBody } from '../../middleware/validate';
@@ -187,22 +187,24 @@ router.post(
       const prisma = getPrisma();
       const orgId = req.auth!.organizationId;
 
-      // Enforce strict tenant isolation in DB query before sending candidates to AI retrieval
-      const chunks = await prisma.documentChunk.findMany({
-        where: {
-          organizationId: orgId,
-          document: {
+      // Enforce strict tenant isolation in DB query + RLS context before sending candidates to AI retrieval
+      const chunks = await withTenantContext(orgId, (tx) =>
+        tx.documentChunk.findMany({
+          where: {
             organizationId: orgId,
-            deletedAt: null,
-            status: 'INDEXED',
-            ...(req.body.knowledgeSourceIds.length > 0
-              ? { knowledgeSourceId: { in: req.body.knowledgeSourceIds } }
-              : {}),
+            document: {
+              organizationId: orgId,
+              deletedAt: null,
+              status: 'INDEXED',
+              ...(req.body.knowledgeSourceIds.length > 0
+                ? { knowledgeSourceId: { in: req.body.knowledgeSourceIds } }
+                : {}),
+            },
           },
-        },
-        include: { document: true, embedding: true },
-        take: 300,
-      });
+          include: { document: true, embedding: true },
+          take: 300,
+        })
+      );
 
       const candidates = chunks
         .filter((c) => c.embedding && Array.isArray(c.embedding.vectorData))

@@ -39,12 +39,16 @@ export async function setupTestDatabase() {
   const pglite = new PGlite();
   const initSqlPath = path.resolve(__dirname, '../prisma/migrations/0001_init/migration.sql');
   const rlsSqlPath = path.resolve(__dirname, '../prisma/migrations/0002_rls_and_pgvector/migration.sql');
+  const hardSqlPath = path.resolve(__dirname, '../prisma/migrations/0003_db_hardening_constraints_and_rls/migration.sql');
 
   const initSql = fs.readFileSync(initSqlPath, 'utf8');
   await pglite.exec(initSql);
 
   const rlsSql = fs.readFileSync(rlsSqlPath, 'utf8');
   await pglite.exec(rlsSql);
+
+  const hardSql = fs.readFileSync(hardSqlPath, 'utf8');
+  await pglite.exec(hardSql);
 
   const baseAdapter = new PrismaPGlite(pglite);
   const adapter = {

@@ -27,6 +27,9 @@ export async function withTenantContext<T>(
            AND pg_has_role(current_user, 'agentsphere_app', 'MEMBER') THEN
           SET LOCAL ROLE agentsphere_app;
         END IF;
+      EXCEPTION
+        WHEN insufficient_privilege THEN
+          NULL;
       END $$;
     `);
     await tx.$executeRawUnsafe(

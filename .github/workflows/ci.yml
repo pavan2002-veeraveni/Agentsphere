@@ -116,7 +116,7 @@ jobs:
           PGPASSWORD=agentsphere_ci_password psql -h localhost -U agentsphere -d agentsphere_restore -f /tmp/agentsphere_backup.sql >/dev/null
           PGPASSWORD=agentsphere_ci_password psql -h localhost -U agentsphere -d agentsphere_restore -tAc "SELECT count(*) FROM organizations;"
 
-      - name: Start full stack (AI Service, Backend, BullMQ Worker, Frontend) and run Integration + Playwright E2E
+      - name: Start full stack and run Integration + Playwright Chromium E2E
         env:
           DATABASE_URL: postgresql://agentsphere:agentsphere_ci_password@localhost:5432/agentsphere?schema=public
           REDIS_URL: redis://localhost:6379
@@ -124,24 +124,32 @@ jobs:
           AI_SERVICE_URL: http://127.0.0.1:8000
           INTERNAL_SERVICE_TOKEN: ci-internal-token
           BACKEND_PORT: "4000"
-          BACKEND_CORS_ORIGIN: http://localhost:3000
+          BACKEND_CORS_ORIGIN: http://localhost:3000,http://127.0.0.1:3000
           NEXT_PUBLIC_APP_URL: http://localhost:3000
         run: |
-          (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8000 &)
-          (cd backend && node dist/server.js &)
-          (cd backend && node dist/worker.js &)
-          (cd frontend && PORT=3000 node .next/standalone/server.js &)
+          (cd ai-service && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/ai.log 2>&1 &)
+          (cd backend && node dist/server.js > /tmp/backend.log 2>&1 &)
+          (cd backend && node dist/worker.js > /tmp/worker.log 2>&1 &)
+          (cd frontend && HOSTNAME=0.0.0.0 PORT=3000 node .next/standalone/server.js > /tmp/frontend.log 2>&1 &)
 
+          READY=0
           for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:8000/health && curl -sf http://127.0.0.1:4000/health && curl -sf http://localhost:3000/login >/dev/null; then
+            if curl -sf http://127.0.0.1:8000/health >/dev/null && curl -sf http://127.0.0.1:4000/health >/dev/null && curl -sf http://127.0.0.1:3000/login >/dev/null; then
+              READY=1
               break
             fi
             sleep 2
           done
+          if [ "$READY" -ne 1 ]; then
+            echo "=== AI LOG ===" && cat /tmp/ai.log
+            echo "=== BACKEND LOG ===" && cat /tmp/backend.log
+            echo "=== FRONTEND LOG ===" && cat /tmp/frontend.log
+            exit 1
+          fi
 
           BACKEND_URL=http://127.0.0.1:4000 AI_SERVICE_URL=http://127.0.0.1:8000 node tests/integration/backend_ai_contract.test.mjs
 
           npm init -y >/dev/null 2>&1 || true
           npm install --no-save @playwright/test
-          npx playwright install chromium
+          npx playwright install --with-deps chromium
           npx playwright test tests/e2e/agentsphere.spec.ts --reporter=list

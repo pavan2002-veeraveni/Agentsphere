@@ -1,5 +1,8 @@
 import base64
+import io
+from docx import Document as DocxDocument
 from fastapi.testclient import TestClient
+from pypdf import PdfWriter
 from app.core.config import get_settings
 from app.main import app
 
@@ -76,3 +79,46 @@ def test_reject_unsupported_extension():
         headers=HEADERS,
     )
     assert res.status_code == 400
+
+
+def test_ingest_docx_and_pdf():
+    # Real DOCX archive
+    doc = DocxDocument()
+    doc.add_paragraph("AgentSphere DOCX Governance Policy: Encrypt all secrets with AES-256-GCM.")
+    docx_buf = io.BytesIO()
+    doc.save(docx_buf)
+    docx_res = client.post(
+        "/api/v1/ingest",
+        json={
+            "organization_id": "org-a",
+            "knowledge_source_id": "ks-1",
+            "document_id": "doc-docx",
+            "filename": "policy.docx",
+            "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "content_base64": base64.b64encode(docx_buf.getvalue()).decode(),
+        },
+        headers=HEADERS,
+    )
+    assert docx_res.status_code == 200
+    assert "AES-256-GCM" in docx_res.json()["chunks"][0]["content"]
+
+    # Real PDF document with valid %PDF header
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    pdf_buf = io.BytesIO()
+    writer.write(pdf_buf)
+    pdf_res = client.post(
+        "/api/v1/ingest",
+        json={
+            "organization_id": "org-a",
+            "knowledge_source_id": "ks-1",
+            "document_id": "doc-pdf",
+            "filename": "blank.pdf",
+            "mime_type": "application/pdf",
+            "content_base64": base64.b64encode(pdf_buf.getvalue()).decode(),
+        },
+        headers=HEADERS,
+    )
+    assert pdf_res.status_code == 200
+    assert pdf_res.json()["document_id"] == "doc-pdf"
+

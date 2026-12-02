@@ -1,6 +1,8 @@
 import asyncio
 from fastapi import HTTPException, status
+from app.providers.anthropic_provider import AnthropicProvider
 from app.providers.base import AIProviderAdapter
+from app.providers.gemini_provider import GeminiProvider
 from app.providers.mock_provider import MockAIProvider
 from app.providers.openai_provider import OpenAICompatibleProvider
 from app.schemas.providers import GenerateRequest, GenerateResponse, ProviderHealthCheckResponse
@@ -9,6 +11,8 @@ _ADAPTERS: dict[str, AIProviderAdapter] = {
     "mock": MockAIProvider(),
     "openai": OpenAICompatibleProvider("openai"),
     "openai_compatible": OpenAICompatibleProvider("openai_compatible"),
+    "anthropic": AnthropicProvider(),
+    "gemini": GeminiProvider(),
 }
 
 

@@ -56,3 +56,92 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  docker-pgvector-e2e:
+    needs: [backend, ai-service, frontend]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: agentsphere
+          POSTGRES_PASSWORD: agentsphere_ci_password
+          POSTGRES_DB: agentsphere
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Validate Docker Compose and build container images
+        run: |
+          docker compose config -q
+          docker build -f infrastructure/docker/ai-service.Dockerfile -t agentsphere-ai:ci ai-service
+          docker build -f infrastructure/docker/backend.Dockerfile -t agentsphere-backend:ci backend
+          docker build -f infrastructure/docker/frontend.Dockerfile -t agentsphere-frontend:ci frontend
+
+      - name: Install runtime dependencies and migrate/seed pgvector PostgreSQL
+        env:
+          DATABASE_URL: postgresql://agentsphere:agentsphere_ci_password@localhost:5432/agentsphere?schema=public
+        run: |
+          pip install -r ai-service/requirements.txt
+          cd backend && npm ci && npx prisma generate && npm run build && npx prisma migrate deploy && npx tsx prisma/seed.ts
+          cd ../frontend && npm ci && NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1 npm run build
+          cp -r .next/static .next/standalone/.next/static
+
+      - name: Verify PostgreSQL pg_dump backup and restore roundtrip
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          PGPASSWORD=agentsphere_ci_password pg_dump -h localhost -U agentsphere agentsphere > /tmp/agentsphere_backup.sql
+          PGPASSWORD=agentsphere_ci_password psql -h localhost -U agentsphere -d postgres -c "CREATE DATABASE agentsphere_restore;"
+          PGPASSWORD=agentsphere_ci_password psql -h localhost -U agentsphere -d agentsphere_restore -f /tmp/agentsphere_backup.sql >/dev/null
+          PGPASSWORD=agentsphere_ci_password psql -h localhost -U agentsphere -d agentsphere_restore -tAc "SELECT count(*) FROM organizations;"
+
+      - name: Start full stack (AI Service, Backend, BullMQ Worker, Frontend) and run Integration + Playwright E2E
+        env:
+          DATABASE_URL: postgresql://agentsphere:agentsphere_ci_password@localhost:5432/agentsphere?schema=public
+          REDIS_URL: redis://localhost:6379
+          QUEUE_MODE: bullmq
+          AI_SERVICE_URL: http://127.0.0.1:8000
+          INTERNAL_SERVICE_TOKEN: ci-internal-token
+          BACKEND_PORT: "4000"
+          BACKEND_CORS_ORIGIN: http://localhost:3000
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+        run: |
+          (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8000 &)
+          (cd backend && node dist/server.js &)
+          (cd backend && node dist/worker.js &)
+          (cd frontend && PORT=3000 node .next/standalone/server.js &)
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health && curl -sf http://127.0.0.1:4000/health && curl -sf http://localhost:3000/login >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+
+          BACKEND_URL=http://127.0.0.1:4000 AI_SERVICE_URL=http://127.0.0.1:8000 node tests/integration/backend_ai_contract.test.mjs
+
+          npm init -y >/dev/null 2>&1 || true
+          npm install --no-save @playwright/test
+          npx playwright install chromium
+          npx playwright test tests/e2e/agentsphere.spec.ts --reporter=list

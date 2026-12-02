@@ -153,6 +153,8 @@ describe('AI Safety, Cost Limits, Failure Paths & Evaluations (Assessments 11, 1
     const openapi = await request(app).get('/api/v1/openapi.json');
     expect(openapi.status).toBe(200);
     expect(openapi.body.openapi).toBe('3.0.3');
+    expect(Object.keys(openapi.body.components.schemas).length).toBeGreaterThanOrEqual(8);
+    expect(Object.keys(openapi.body.paths).length).toBeGreaterThanOrEqual(20);
 
     const exec = await request(app)
       .post('/api/v1/executions')

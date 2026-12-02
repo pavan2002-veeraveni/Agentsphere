@@ -111,6 +111,18 @@ export interface AiServiceClient {
     api_key?: string | null;
     base_url?: string | null;
   }): Promise<{ provider_type: string; status: string; latency_ms: number | null; detail: string }>;
+  runEvaluation?(input: {
+    organization_id: string;
+    provider_type: string;
+    model: string;
+    cases: Array<{ case_id: string; prompt: string; expected_keywords: string[] }>;
+  }): Promise<{
+    organization_id: string;
+    score: number;
+    passed_cases: number;
+    total_cases: number;
+    details: Array<{ case_id: string; passed: boolean; output: string; matched_keywords: string[] }>;
+  }>;
 }
 
 async function callAiService<T>(path: string, method: 'POST' | 'DELETE', body?: unknown): Promise<T> {
@@ -155,6 +167,7 @@ const defaultAiClient: AiServiceClient = {
   generateCompletion: (input) =>
     callAiService<ProviderGenerateOutput>('/api/v1/providers/generate', 'POST', input),
   checkProviderHealth: (input) => callAiService('/api/v1/providers/health', 'POST', input),
+  runEvaluation: (input) => callAiService('/api/v1/evaluations/run', 'POST', input),
 };
 
 let activeAiClient: AiServiceClient = defaultAiClient;

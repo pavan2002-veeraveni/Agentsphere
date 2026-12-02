@@ -1,0 +1,102 @@
+{
+  "info": {
+    "name": "AgentSphere API v1",
+    "description": "Postman collection covering all 15 AgentSphere REST API modules.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000/api/v1" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "organizationId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "01. Auth - Login",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\":\"owner@acme.ai\",\"password\":\"Password123!\"}" }
+      }
+    },
+    {
+      "name": "02. Auth - Refresh Token",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/refresh",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"refreshToken\":\"{{refreshToken}}\"}" }
+      }
+    },
+    {
+      "name": "03. Organizations - Current & API Keys",
+      "request": { "method": "GET", "url": "{{baseUrl}}/organizations/current" }
+    },
+    {
+      "name": "04. Members - List",
+      "request": { "method": "GET", "url": "{{baseUrl}}/members" }
+    },
+    {
+      "name": "05. Agents - List",
+      "request": { "method": "GET", "url": "{{baseUrl}}/agents" }
+    },
+    {
+      "name": "06. Prompts - List",
+      "request": { "method": "GET", "url": "{{baseUrl}}/prompts" }
+    },
+    {
+      "name": "07. Tools - List",
+      "request": { "method": "GET", "url": "{{baseUrl}}/tools" }
+    },
+    {
+      "name": "08. Knowledge - Semantic Search",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/knowledge/search",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"query\":\"15-minute P1 incident response\",\"topK\":5}" }
+      }
+    },
+    {
+      "name": "09. Workflows - List",
+      "request": { "method": "GET", "url": "{{baseUrl}}/workflows" }
+    },
+    {
+      "name": "10. Executions - Trigger Run",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/executions",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "postman-run-001" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"agentId\":\"<agent-uuid>\",\"prompt\":\"Summarize P1 SLA\"}" }
+      }
+    },
+    {
+      "name": "11. Approvals - List",
+      "request": { "method": "GET", "url": "{{baseUrl}}/approvals" }
+    },
+    {
+      "name": "12. Providers - List",
+      "request": { "method": "GET", "url": "{{baseUrl}}/providers" }
+    },
+    {
+      "name": "13. Usage & Evaluations - Summary",
+      "request": { "method": "GET", "url": "{{baseUrl}}/usage/summary" }
+    },
+    {
+      "name": "14. Billing - Subscription & Quotas",
+      "request": { "method": "GET", "url": "{{baseUrl}}/billing/subscription" }
+    },
+    {
+      "name": "15. Audit & Admin - Audit Logs",
+      "request": { "method": "GET", "url": "{{baseUrl}}/audit" }
+    }
+  ]
+}
